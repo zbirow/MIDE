@@ -1,0 +1,88 @@
+# Builds MIDE.exe on every push and pull request (download it from the run's "Artifacts").
+# Pushing a version tag (e.g. v1.2.0) also publishes a GitHub release with MIDE.exe attached.
+#
+# Signing (optional): add repository secrets MIDE_PFX_BASE64 (the .pfx file as base64) and
+# MIDE_PFX_PASSWORD – see SIGNING.md. Without them the exe is built unsigned.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write   # needed to create releases
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Download Go modules and go-winres
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          go mod download
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          go install github.com/tc-hib/go-winres@latest
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Build
+        shell: powershell
+        env:
+          PFX_BASE64: ${{ secrets.MIDE_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.MIDE_PFX_PASSWORD }}
+        run: |
+          # version from the tag (v1.2.0 -> 1.2.0), otherwise 0.0.<run number>
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+)$') {
+            $version = $Matches[1]
+          } else {
+            $version = "0.0.$env:GITHUB_RUN_NUMBER"
+          }
+          if ($env:PFX_BASE64) {
+            if (-not $env:PFX_PASSWORD) { throw 'MIDE_PFX_PASSWORD secret is missing.' }
+            $pfx = Join-Path $env:RUNNER_TEMP 'mide-signing.pfx'
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+            try {
+              $password = ConvertTo-SecureString $env:PFX_PASSWORD -AsPlainText -Force
+              .\build.ps1 -Version $version -PfxPath $pfx -PfxPassword $password
+            } finally {
+              Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+            }
+          } else {
+            Write-Host '::warning::MIDE_PFX_BASE64 secret not set - building an unsigned MIDE.exe.'
+            .\build.ps1 -Version $version
+          }
+          $hash = (Get-FileHash dist\MIDE.exe -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD\dist\MIDE.exe.sha256", "$hash  MIDE.exe`n")
+          Write-Host "MIDE.exe $version  sha256 $hash"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MIDE
+          path: |
+            dist/MIDE.exe
+            dist/MIDE.exe.sha256
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            # release already created by hand - just (re)upload the files
+            gh release upload $tag dist/MIDE.exe dist/MIDE.exe.sha256 --clobber
+          } else {
+            gh release create $tag dist/MIDE.exe dist/MIDE.exe.sha256 --title "MIDE $tag" --generate-notes
+          }
+          exit $LASTEXITCODE
