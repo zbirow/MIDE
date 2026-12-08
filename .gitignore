@@ -1,0 +1,27 @@
+# build output
+/dist/
+/shellext/bin/
+/shellext/obj/
+/shellext/out/
+/shellext/pkg/
+rsrc_windows_*.syso
+*.exe
+*.dll
+*.msix
+*.obj
+*.lib
+*.exp
+*.pdb
+
+# signing – never commit private keys or signing configuration
+*.pfx
+*.p12
+*.cer
+metadata.json
+
+# archives and local files
+*.zip
+*.log
+.claude/
+.vscode/
+.idea/

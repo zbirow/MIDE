@@ -1,0 +1,4 @@
+LIBRARY MIDEShell
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE
